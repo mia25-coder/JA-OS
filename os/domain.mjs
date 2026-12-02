@@ -1,4 +1,4 @@
-export const TIERS={ 'Basic (Legacy)':{price:3.50,solo:0,carousel:1},Basic:{price:5.99,solo:0,carousel:1},Premium:{price:9.99,solo:1,carousel:1},'Premium+':{price:19.99,solo:2,carousel:1}};
+export const TIERS={ 'Basic (Legacy)':{price:3.50,solo:0,carousel:1},Basic:{price:5.99,solo:0,carousel:1},'Premium (Legacy)':{price:9.99,solo:1,carousel:1},Premium:{price:11.99,solo:1,carousel:1},'Premium+':{price:19.99,solo:2,carousel:1}};
 export const TYPES=['Basic Club Carousel','Premium Solo','Premium+ Feature 1','Premium+ Feature 2','Editorial','Non-member Feature','Sponsor','Contest','Reel','Other'];
 export const STATUSES=['Draft','Waiting for content','Ready','Scheduled','Published','Skipped'];
 export const ROUNDS=['Entries','R128','R64','R32','Top 16','Quarter-final','Semi-final','Final','Winner'];
@@ -6,10 +6,18 @@ export const DEFAULT_POINTS={'Entries':1,'R128':2,'R64':3,'R32':5,'Top 16':8,'Qu
 export const day=(d=new Date())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 export const month=(d=new Date())=>day(d).slice(0,7);
 export const active=m=>!['CANCELLED','EXPIRED','SUSPENDED','APPROVAL_PENDING','APPROVED','INACTIVE'].includes(m.paypal_status);
-export function tier(m){return m.tier==='Basic'&&(m.paypal_plan_id==='P-79Y21508MP396202VMTEPYHI'||(!m.paypal_plan_id&&(m.monthly_price==null||+m.monthly_price===3.5)))?'Basic (Legacy)':m.tier;}
+const OLD_PREMIUM_PLAN='P-5ET38701JS2889136M7WSGGY';
+const NEW_PREMIUM_PLAN='P-6DK9340055458370SNLACSEY';
+const premiumTier=t=>t==='Premium'||t==='Premium (Legacy)';
+export function tier(m){
+ if(m.paypal_plan_id===NEW_PREMIUM_PLAN)return 'Premium';
+ if(m.paypal_plan_id===OLD_PREMIUM_PLAN)return 'Premium (Legacy)';
+ if(m.tier==='Premium'&&!m.paypal_plan_id&&(m.monthly_price==null||Number(m.monthly_price)===9.99))return 'Premium (Legacy)';
+ return m.tier==='Basic'&&(m.paypal_plan_id==='P-79Y21508MP396202VMTEPYHI'||(!m.paypal_plan_id&&(m.monthly_price==null||+m.monthly_price===3.5)))?'Basic (Legacy)':m.tier;
+}
 export const price=m=>Number.isFinite(Number(m.monthly_price))&&m.monthly_price!==null?+m.monthly_price:TIERS[tier(m)]?.price||0;
 export const mrr=ms=>ms.filter(active).reduce((n,m)=>n+price(m),0);
-export function entitlement(m,config=TIERS){const t=config[tier(m)]||{solo:0,carousel:0};return [...(t.carousel?['Basic Club Carousel']:[]),...Array.from({length:t.solo},(_,i)=>tier(m)==='Premium'?'Premium Solo':`Premium+ Feature ${i+1}`)];}
+export function entitlement(m,config=TIERS){const t=config[premiumTier(tier(m))?'Premium':tier(m)]||{solo:0,carousel:0};return [...(t.carousel?['Basic Club Carousel']:[]),...Array.from({length:t.solo},(_,i)=>premiumTier(tier(m))?'Premium Solo':`Premium+ Feature ${i+1}`)];}
 export function fulfilment(m,items,mo,config=TIERS){const required=entitlement(m,config),linked=items.filter(p=>p.date?.startsWith(mo)&&p.member_ids?.includes(String(m.id))&&p.status!=='Skipped');let published=0,scheduled=0;const missing=[];for(const type of required){const p=linked.filter(p=>p.type===type);if(p.some(p=>p.status==='Published'))published++;else if(p.some(p=>['Ready','Scheduled'].includes(p.status)))scheduled++;else missing.push(type);}
 return{promised:required.length,published,scheduled,outstanding:required.length-published,unscheduled:missing.length,missing,ratio:required.length?published/required.length:1,linked};}
 export function generate(ms,items,mo,config=TIERS,now=new Date()){
@@ -21,7 +29,7 @@ export function generate(ms,items,mo,config=TIERS,now=new Date()){
 }
 export function totals(ms,items,mo,config=TIERS){return ms.filter(active).reduce((s,m)=>{const f=fulfilment(m,items,mo,config);for(const k of ['promised','published','scheduled','outstanding','unscheduled'])s[k]+=f[k];return s;},{promised:0,published:0,scheduled:0,outstanding:0,unscheduled:0});}
 export function leaderboard(contests,points=DEFAULT_POINTS){const rows=new Map();for(const c of contests)for(const e of c.entries||[]){const key=e.member_id||e.handle;if(!key)continue;const r=rows.get(key)||{id:key,handle:e.handle,member_id:e.member_id,entered:0,wins:0,podiums:0,points:0};r.entered++;r.points+=Number(points[e.result||'Entries']||0);r.wins+=e.result==='Winner'?1:0;r.podiums+=['Winner','Final','Semi-final'].includes(e.result)?1:0;rows.set(key,r);}return [...rows.values()].sort((a,b)=>b.points-a.points||b.wins-a.wins||String(a.handle).localeCompare(String(b.handle))).map((r,i)=>({...r,rank:i+1}));}
-export function scenario(ms,{basicPremium=0,basicPlus=0,newBasic=0,newPremium=0,cancellations=0}={}){const basics=ms.filter(m=>active(m)&&tier(m).startsWith('Basic'));const n=Math.min(basics.length,Math.max(0,basicPremium)),p=Math.min(basics.length-n,Math.max(0,basicPlus));const gain=basics.slice(0,n).reduce((s,m)=>s+9.99-price(m),0)+basics.slice(n,n+p).reduce((s,m)=>s+19.99-price(m),0);const current=mrr(ms),arpm=current/(ms.filter(active).length||1);const delta=gain+Math.max(0,newBasic)*5.99+Math.max(0,newPremium)*9.99-Math.min(ms.filter(active).length,Math.max(0,cancellations))*arpm;return{current,delta,projected:Math.max(0,current+delta),annual:delta*12};}
+export function scenario(ms,{basicPremium=0,basicPlus=0,newBasic=0,newPremium=0,cancellations=0}={}){const basics=ms.filter(m=>active(m)&&tier(m).startsWith('Basic'));const n=Math.min(basics.length,Math.max(0,basicPremium)),p=Math.min(basics.length-n,Math.max(0,basicPlus));const gain=basics.slice(0,n).reduce((s,m)=>s+TIERS.Premium.price-price(m),0)+basics.slice(n,n+p).reduce((s,m)=>s+19.99-price(m),0);const current=mrr(ms),arpm=current/(ms.filter(active).length||1);const delta=gain+Math.max(0,newBasic)*5.99+Math.max(0,newPremium)*TIERS.Premium.price-Math.min(ms.filter(active).length,Math.max(0,cancellations))*arpm;return{current,delta,projected:Math.max(0,current+delta),annual:delta*12};}
 export function safeURL(s){try{const u=new URL(s);return ['https:','http:'].includes(u.protocol)?u.href:'';}catch{return '';}}
 export function csv(rows){return rows.map(row=>row.map(x=>'"'+String(x??'').replace(/^[=+@\-]/,"'$&").replaceAll('"','""')+'"').join(',')).join('\r\n');}
 
@@ -78,3 +86,4 @@ export function membershipTrend(members,history=[],now=new Date()){
  if(points.length){const before=new Date(points[0].date+'T12:00:00Z');before.setUTCDate(before.getUTCDate()-1);points.unshift({date:before.toISOString().slice(0,10),count:0,joined:[],left:[],delta:0,baseline:true});}
  return {points,current:members.filter(active).length,reconstructed:count,unknown,asOf:end,latestSync:history.map(h=>h.synced_at).filter(Boolean).sort().at(-1)||null};
 }
+
